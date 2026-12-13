@@ -1,0 +1,48 @@
+# Headless TrackDLO demo image, layered on the upstream docker/Dockerfile.noetic image.
+#
+# Build (from the repository root):
+#   docker build -t rmdlo-trackdlo:noetic -f docker/Dockerfile.noetic .
+#   docker build -t rmdlo-trackdlo:demo -f docker/Dockerfile.demo .
+#
+# Run (CPU only, no GUI, no camera, no dataset download):
+#   docker run --rm -e ROS_DOMAIN_ID=0 rmdlo-trackdlo:demo
+#
+# The demo renders a synthetic blue rope (known ground-truth centreline) as
+# aligned RGB + depth images, runs the unmodified TrackDLO initializer and C++
+# tracker on it through launch/trackdlo.launch, hides the middle of the rope
+# for 50 frames through the tracker's /mask_with_occlusion topic, and prints
+# per-frame node errors followed by "[demo] RESULT: PASS|FAIL".
+# Set -e TRACKDLO_DEMO_OUT=/some/dir (and mount it) to keep errors.csv and
+# overlay images. To pass roslaunch args, give the script explicitly, e.g.
+#   docker run --rm rmdlo-trackdlo:demo \
+#     /root/tracking_ws/src/trackdlo/docker/demo/run_demo.sh frames:=120
+# (the occlusion covers frames 60-109).
+ARG BASE_IMAGE=rmdlo-trackdlo:noetic
+FROM ${BASE_IMAGE}
+
+COPY docker/demo ${SRC}/trackdlo/docker/demo
+
+# Fix (applied to the in-image copy only): update_opencv_mask() keeps a cv::Mat
+# obtained with cv_bridge::toCvShare(), which points into the ROS message buffer
+# that is freed when the callback returns, so the stored occlusion mask is
+# dangling and /mask_with_occlusion has no effect. toCvCopy() owns its data.
+# Then rebuild the package.
+RUN sed -i 's/occlusion_mask = cv_bridge::toCvShare(opencv_mask_msg, "bgr8")->image;/occlusion_mask = cv_bridge::toCvCopy(opencv_mask_msg, "bgr8")->image;/' \
+        ${SRC}/trackdlo/trackdlo/src/trackdlo_node.cpp \
+    && grep -q 'toCvCopy(opencv_mask_msg' ${SRC}/trackdlo/trackdlo/src/trackdlo_node.cpp \
+    && . /opt/ros/noetic/setup.sh \
+    && cd ${CATKIN_WS} && catkin build --no-status trackdlo
+
+# The upstream image keeps the catkin workspace under /root; make it readable
+# for the unprivileged demo user.
+RUN chmod 755 /root \
+    && chmod -R a+rX ${CATKIN_WS} \
+    && chmod 755 ${SRC}/trackdlo/docker/demo/run_demo.sh ${SRC}/trackdlo/docker/demo/synthetic_rope_demo.py \
+    && useradd --create-home --shell /bin/bash trackdlo
+
+USER trackdlo
+ENV HOME=/home/trackdlo
+WORKDIR /home/trackdlo
+
+ENTRYPOINT ["/ros_entrypoint.sh"]
+CMD ["/root/tracking_ws/src/trackdlo/docker/demo/run_demo.sh"]
