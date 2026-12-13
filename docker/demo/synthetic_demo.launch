@@ -1,0 +1,10 @@
+<launch>
+  <!-- Headless TrackDLO demo: unmodified trackdlo.launch + synthetic RGB-D rope publisher/evaluator -->
+  <arg name="frames" default="150" />
+  <include file="$(find trackdlo)/launch/trackdlo.launch">
+    <arg name="camera_info_topic" value="/camera/aligned_depth_to_color/camera_info" />
+  </include>
+  <node name="synthetic_rope_demo" pkg="trackdlo" type="synthetic_rope_demo.py" output="screen" required="true">
+    <param name="frames" value="$(arg frames)" />
+  </node>
+</launch>
